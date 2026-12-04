@@ -31,6 +31,11 @@ Vercel に静的サイトとしてデプロイ（main に push すると自動�
 - 店のページの `CONFIG.analytics` と、`admin/index.html` の `SUPABASE_URL` / `SUPABASE_KEY` に同じ値を入れると計測が始まる
 - 計測イベント：来訪（UTM・参照元・端末）、入店、5秒ごとの現在地、移動方法、ディグ、詳細、サイズ、カート、レジ、一覧、サウンド
 
+## 改札〜通路（assets/station_upper.glb）
+- お手本は閉鎖駅 Aldwych。ストランド側の入口（スタート）→ 切符売り場・改札 → 螺旋階段 → 下の乗り換えホール → 下り坂の通路 → 既存の階段 → ホーム（店）
+- Blender のオブジェクト名は UP_H_（切符売り場）/ UP_L_（螺旋階段・通路）/ UP_P_（小物）。bk_bake.py の UpHall / UpLower / UpProps で焼き込み
+- 歩ける場所と床の高さは index.html の WALK（Blender の寸法そのまま）。読み込めなければホームから始まる
+
 ## Blenderで作った駅（assets/station_baked.glb）
 - 駅の空間（壁・床・線路・トンネル・出口・ラック・テーブル・サイン）は Blender で作り、光と影を焼き込んで書き出したもの
 - 服・ラックの売り場名・発車標・ヘッドライトは Web 側で描画（商品データと連動するため）
