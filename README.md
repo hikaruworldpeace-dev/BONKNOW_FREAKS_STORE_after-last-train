@@ -36,12 +36,13 @@ Vercel に静的サイトとしてデプロイ（main に push すると自動�
 - Blender のオブジェクト名は UP_H_（切符売り場）/ UP_L_（螺旋階段・通路）/ UP_P_（小物）。bk_bake.py の UpHall / UpLower / UpProps で焼き込み
 - 歩ける場所と床の高さは index.html の WALK（Blender の寸法そのまま）。読み込めなければホームから始まる
 
-## アバター・NPC（assets/avatar_m.glb / avatar_f.glb）
-- MakeHuman（MPFB）の男女の体＋cmu_mbリグ。歩きは CMU のモーションキャプチャ（07_01）を移したもの
-- 眉毛・まつ毛・目・髪（男女5種ずつ）・帽子（ニット帽/キャップ/ハット）・靴・インナー・トップス4種・パンツ2種を同じ骨で持っていて、Web側で表示を切り替えて着せる
-- 入口スタート時にアバターを作って入店（localStorage に保存）。通路の角の鏡に映る／👤ボタンで3人称
-- NPC：店の外18人・店の中4〜10人が歩き回る（遠い・別の階のNPCは描かない）
-- Blender：シーン AvatarLab、スクリプト bk_avatar.py / bk_retarget.py。書き出しは裏で別のBlenderを動かす（web_export/bg_export.py）
+## アバター・NPC（assets/rb/*.glb）
+- Microsoft Rocketbox（MITライセンス）の大人12人（女性6・男性6）。歩き（walk_neutral）と立ち止まり（idle_neutral_01）も Rocketbox のモーション
+- Blender（裏で別プロセス）で FBX → GLB に変換。アニメは Copy Transforms で見た目の姿勢を焼き込み（骨の向きの違いを吸収）。web_export/rocketbox/convert.py
+- glTF-Transform でテクスチャ512px・キーフレーム間引き（1人あたり約0.7MB）
+- 入口スタート時に12人から自分を選んで入店（localStorage に保存）。通路の角の鏡に映る／👤ボタンで3人称
+- NPC：店の外18人・店の中4〜10人。止まると立ち姿にブレンド。遠い・別の階のNPCは描かない
+- 店長タクローは今まで通り（MakeHuman）
 
 ## Blenderで作った駅（assets/station_baked.glb）
 - 駅の空間（壁・床・線路・トンネル・出口・ラック・テーブル・サイン）は Blender で作り、光と影を焼き込んで書き出したもの
