@@ -36,6 +36,13 @@ Vercel に静的サイトとしてデプロイ（main に push すると自動�
 - Blender のオブジェクト名は UP_H_（切符売り場）/ UP_L_（螺旋階段・通路）/ UP_P_（小物）。bk_bake.py の UpHall / UpLower / UpProps で焼き込み
 - 歩ける場所と床の高さは index.html の WALK（Blender の寸法そのまま）。読み込めなければホームから始まる
 
+## アバター・NPC（assets/avatar_m.glb / avatar_f.glb）
+- MakeHuman（MPFB）の男女の体＋cmu_mbリグ。歩きは CMU のモーションキャプチャ（07_01）を移したもの
+- 眉毛・まつ毛・目・髪（男女5種ずつ）・帽子（ニット帽/キャップ/ハット）・靴・インナー・トップス4種・パンツ2種を同じ骨で持っていて、Web側で表示を切り替えて着せる
+- 入口スタート時にアバターを作って入店（localStorage に保存）。通路の角の鏡に映る／👤ボタンで3人称
+- NPC：店の外18人・店の中4〜10人が歩き回る（遠い・別の階のNPCは描かない）
+- Blender：シーン AvatarLab、スクリプト bk_avatar.py / bk_retarget.py。書き出しは裏で別のBlenderを動かす（web_export/bg_export.py）
+
 ## Blenderで作った駅（assets/station_baked.glb）
 - 駅の空間（壁・床・線路・トンネル・出口・ラック・テーブル・サイン）は Blender で作り、光と影を焼き込んで書き出したもの
 - 服・ラックの売り場名・発車標・ヘッドライトは Web 側で描画（商品データと連動するため）

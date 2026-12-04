@@ -133,6 +133,15 @@ body.touch #hint{display:none}
 .filter{display:flex;gap:6px;flex-wrap:wrap;padding-top:12px}
 .filter .btn{padding:6px 9px;font-size:10px}
 /* intro */
+#avPanel{position:fixed;left:0;right:0;bottom:0;z-index:21;max-height:56vh;overflow:auto;padding:14px 14px calc(14px + env(safe-area-inset-bottom));background:rgba(10,11,16,.9);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-top:1px solid rgba(255,255,255,.12);transform:translateY(105%);transition:transform .35s;font-size:12px}
+#avPanel.open{transform:none}
+#avPanel .avh{font-family:var(--head);font-size:15px;letter-spacing:.06em;margin-bottom:10px}#avPanel .avh small{display:block;font-family:var(--body);font-size:11px;opacity:.7;letter-spacing:0;margin-top:3px}
+#avPanel .avrow{display:flex;align-items:center;gap:10px;margin:7px 0}#avPanel .avrow>span{width:52px;flex:none;opacity:.7;font-size:11px}
+#avPanel .avrow>div{display:flex;gap:6px;overflow-x:auto;flex:1;padding-bottom:2px}
+#avPanel .chip{flex:none;padding:7px 10px;border:1px solid rgba(255,255,255,.22);border-radius:2px;font-size:11px;font-family:var(--mono);white-space:nowrap}
+#avPanel .chip.on{border-color:var(--cyan);color:var(--cyan);background:rgba(0,229,255,.08)}
+#avPanel .sw .chip{width:28px;height:28px;padding:0;border-radius:50%}#avPanel .sw .chip.on{outline:2px solid var(--cyan);outline-offset:2px}
+#avGo{width:100%;margin-top:10px;padding:13px;background:var(--red);color:#fff;font-family:var(--head);letter-spacing:.08em;border-radius:2px}#avGo:disabled{opacity:.45}
 #intro{position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(5,6,10,.55),rgba(5,6,10,.92));transition:opacity .6s}
 #intro.hide{opacity:0;pointer-events:none}
 #intro .box{text-align:center;padding:24px;max-width:520px}
@@ -253,6 +262,7 @@ body.cam #tkBubble{z-index:10}
   
 </div>
 <div id="tools" class="hud">
+  <button class="btn" id="viewBtn" aria-label="視点の切り替え" style="display:none">👤 3人称</button>
   <button class="btn" id="soundBtn">♪ OFF</button>
   <button class="btn" id="listBtn">⌕ さがす</button>
   <button class="btn" id="cartBtn">CART<b id="cartCount">0</b></button>
@@ -335,6 +345,17 @@ body.cam #tkBubble{z-index:10}
   </div>
 </div></div>
 
+<div id="avPanel" aria-hidden="true">
+  <div class="avh">アバターをつくる<small>下着から着替えて入店しよう</small></div>
+  <div class="avrow"><span>体</span><div id="avGender"></div></div>
+  <div class="avrow"><span>髪</span><div id="avHair"></div></div>
+  <div class="avrow"><span>帽子</span><div id="avHat"></div></div>
+  <div class="avrow"><span>トップス</span><div id="avTop"></div></div>
+  <div class="avrow"><span>色</span><div id="avTopC" class="sw"></div></div>
+  <div class="avrow"><span>パンツ</span><div id="avBot"></div></div>
+  <div class="avrow"><span>色</span><div id="avBotC" class="sw"></div></div>
+  <button id="avGo" disabled>トップスとパンツを選んでね</button>
+</div>
 <div id="intro"><div class="box">
   <div class="roundel"><span>BONKNOW FREAKS</span></div>
   <h1>AFTER<br>LAST TRAIN</h1>
@@ -358,6 +379,8 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
 
 /* =====================================================================
    CONFIG — Shopify につなぐときはここを埋めるだけ
@@ -2219,6 +2242,190 @@ function drawBoard(now){
   b.tex.needsUpdate = true;
 }
 
+/* ===== アバター（MakeHuman＋CMUのモーションキャプチャの歩き）・鏡・NPC ===== */
+const AV_GLB = { m:'assets/avatar_m.glb?v=1', f:'assets/avatar_f.glb?v=1' };
+const AV_SPEED = { m:1.32, f:1.18 };            // 元のモーションの歩く速さ（m/秒）
+const AV_HAIR = { m:['short01','short02','short03','short04','afro01'], f:['bob01','bob02','long01','ponytail01','braid01'] };
+const AV_HAIR_LABEL = { short01:'ショートA', short02:'ショートB', short03:'ショートC', short04:'ベリーショート', afro01:'アフロ', bob01:'ボブA', bob02:'ボブB', long01:'ロング', ponytail01:'ポニーテール', braid01:'三つ編み' };
+const AV_HAT = [['none','なし'],['beanie','ニット帽'],['cap','キャップ'],['fedora','ハット']];
+const AV_TOP = [['none','下着'],['Tee','Tシャツ'],['Long','ロンT'],['Hoodie','パーカー'],['Jacket','ジャケット']];
+const AV_BOT = [['none','下着'],['Pants','スウェットパンツ'],['Shorts','ショーツ']];
+const AV_COLORS = ['#1d1d20','#e7e1d3','#26324f','#8e8f92','#cbbd9c','#9a2b27','#d6a0a8','#5b6149','#3d3d40','#c99a3e'];   // BONKNOWの商品の色から
+const AV_SKIN = [0xd9a787, 0xc68e6b, 0xe7bfa2, 0x9a6a4c, 0x6f4a35];
+const AV_HAIRC = [0x16110e, 0x2b1d14, 0x4a3122, 0x8a6a46, 0xc9b49a, 0x101010];
+const AV = { src:{}, clips:{}, idleT:{}, list:[], self:null, look:null, view:'first', mirror:null };
+const avLoader = new GLTFLoader();
+async function avLoad(g){
+  if (AV.src[g]) return AV.src[g];
+  const gltf = await avLoader.loadAsync(AV_GLB[g]);
+  AV.src[g] = gltf.scene; AV.clips[g] = gltf.animations[0];
+  gltf.scene.traverse(o => { if (!o.isMesh) return; o.frustumCulled = false;
+    const m = o.material; m.side = THREE.DoubleSide;
+    if (m.transparent || m.alphaTest){ m.transparent = false; m.alphaTest = .5; m.depthWrite = true; }
+    if (/Proxy/.test(o.name)) m.roughness = .7; });
+  // 足がそろう瞬間（立ち止まった時の姿勢）をさがす
+  const tmp = SkeletonUtils.clone(gltf.scene), mx = new THREE.AnimationMixer(tmp), act = mx.clipAction(AV.clips[g]); act.play();
+  let best = 0, bd = 1e9; const a = new THREE.Vector3(), b = new THREE.Vector3();
+  const lf = tmp.getObjectByName('LeftFoot'), rf = tmp.getObjectByName('RightFoot');
+  for (let t = 0; t < AV.clips[g].duration; t += 1/30){ mx.setTime(t); tmp.updateMatrixWorld(true); lf.getWorldPosition(a); rf.getWorldPosition(b); const d = a.distanceTo(b); if (d < bd){ bd = d; best = t; } }
+  AV.idleT[g] = best;
+  return gltf.scene;
+}
+function avMake(look){ // look = { g, hair, hat, top, topC, bot, botC, skin, hairC }
+  const root = new THREE.Group(), model = SkeletonUtils.clone(AV.src[look.g]); root.add(model);
+  const mats = {};
+  model.traverse(o => { if (!o.isMesh) return; o.material = o.material.clone(); mats[o.name] = o.material; o.userData.part = o.name.replace(/^AV_[MF]_/, ''); });
+  const mixer = new THREE.AnimationMixer(model), act = mixer.clipAction(AV.clips[look.g]); act.play();
+  const av = { root, model, mixer, act, look, mats, phase:Math.random() * 10, speed:0 };
+  avDress(av, look); scene.add(root); AV.list.push(av); return av;
+}
+function avDress(av, look){
+  av.look = look;
+  av.model.traverse(o => {
+    if (!o.isMesh) return; const p = o.userData.part; let vis = false;
+    if (p === 'Proxy' || p === 'Eyes' || p === 'Brows' || p === 'Lashes' || p === 'Shoes' || p === 'G_Under') vis = true;
+    if (p === 'G_Bra') vis = look.top === 'none';
+    if (p.startsWith('Hair_')) vis = p === 'Hair_' + look.hair && !(look.hat !== 'none' && look.hair === 'afro01');   // アフロは帽子を突き抜けるので隠す
+    if (p.startsWith('Hat_')) vis = p === 'Hat_' + look.hat;
+    if (p.startsWith('G_') && p !== 'G_Under' && p !== 'G_Bra') vis = p === 'G_' + look.top || p === 'G_' + look.bot;
+    o.visible = vis;
+    if (p === 'Proxy') o.material.color.setHex(look.skin ?? AV_SKIN[0]);
+    if (p.startsWith('Hair_') || p === 'Brows') o.material.color.setHex(look.hairC ?? AV_HAIRC[0]);
+    if (p === 'G_' + look.top) o.material.color.set(look.topC);
+    if (p === 'G_' + look.bot) o.material.color.set(look.botC);
+    if (p === 'G_Under' || p === 'G_Bra') o.material.color.set('#e9e6df');
+    if (p === 'Hat_beanie' || p === 'Hat_cap') o.material.color.set(look.topC === '#1d1d20' ? '#9a2b27' : '#1d1d20');
+  });
+}
+// 歩く：速さに合わせて足の運びを合わせる（すべって見えないように）
+function avStep(av, dt, speed){
+  av.speed += (speed - av.speed) * Math.min(1, dt * 6);
+  const k = av.speed / AV_SPEED[av.look.g];
+  if (k < .08){ av.act.timeScale = 0; av.mixer.setTime(AV.idleT[av.look.g]); }
+  else { av.act.timeScale = k; av.mixer.update(dt); }
+}
+function avRandomLook(){
+  const g = Math.random() < .5 ? 'm' : 'f', pick = a => a[Math.floor(Math.random() * a.length)];
+  const top = pick(['Tee','Long','Hoodie','Jacket','Tee','Hoodie']), bot = pick(['Pants','Pants','Shorts']);
+  return { g, hair:pick(AV_HAIR[g]), hat:Math.random() < .3 ? pick(['beanie','cap','fedora']) : 'none', top, topC:pick(AV_COLORS), bot, botC:pick(['#1d1d20','#3d3d40','#26324f','#8e8f92','#cbbd9c','#5b6149']),
+    skin:pick(AV_SKIN), hairC:pick(AV_HAIRC) };
+}
+
+/* --- 自分のアバター：作成パネル --- */
+const AV_DEFAULT = { g:'m', hair:'short02', hat:'none', top:'none', topC:'#1d1d20', bot:'none', botC:'#3d3d40', skin:AV_SKIN[0], hairC:AV_HAIRC[0] };
+function avChips(el, items, cur, onPick, swatch){
+  el.innerHTML = '';
+  for (const [v, label] of items){ const b = document.createElement('button'); b.className = 'chip' + (v === cur ? ' on' : '');
+    if (swatch){ b.style.background = v; b.setAttribute('aria-label', v); } else b.textContent = label;
+    b.onclick = () => { onPick(v); }; el.appendChild(b); }
+}
+function avRenderPanel(){
+  const L = AV.look;
+  avChips($('#avGender'), [['m','男性'],['f','女性']], L.g, async v => { if (v === L.g) return; await avLoad(v); L.g = v; L.hair = AV_HAIR[v][1]; avRebuildSelf(); avRenderPanel(); });
+  avChips($('#avHair'), AV_HAIR[L.g].map(h => [h, AV_HAIR_LABEL[h]]), L.hair, v => { L.hair = v; avDress(AV.self, L); avRenderPanel(); });
+  avChips($('#avHat'), AV_HAT, L.hat, v => { L.hat = v; avDress(AV.self, L); avRenderPanel(); });
+  avChips($('#avTop'), AV_TOP, L.top, v => { L.top = v; avDress(AV.self, L); avRenderPanel(); });
+  avChips($('#avTopC'), AV_COLORS.map(c => [c]), L.topC, v => { L.topC = v; avDress(AV.self, L); avRenderPanel(); }, true);
+  avChips($('#avBot'), AV_BOT, L.bot, v => { L.bot = v; avDress(AV.self, L); avRenderPanel(); });
+  avChips($('#avBotC'), AV_COLORS.map(c => [c]), L.botC, v => { L.botC = v; avDress(AV.self, L); avRenderPanel(); }, true);
+  const ok = L.top !== 'none' && L.bot !== 'none'; const go = $('#avGo'); go.disabled = !ok; go.textContent = ok ? '入店する' : 'トップスとパンツを選んでね';
+}
+function avRebuildSelf(){
+  if (AV.self){ AV.self.root.removeFromParent(); AV.list = AV.list.filter(a => a !== AV.self); }
+  AV.self = avMake(AV.look); AV.self.root.traverse(o => o.layers.set(1)); AV.self.isSelf = true;
+}
+async function avOpenCreator(onDone){
+  AV.look = Object.assign({}, AV_DEFAULT, store.get('bkf_avatar') || {}, { top:'none', bot:'none' });
+  const saved = store.get('bkf_avatar'); if (saved){ AV.look.top = saved.top; AV.look.bot = saved.bot; }
+  await avLoad(AV.look.g); avRebuildSelf();
+  AV.creating = true; camera.layers.enable(1);
+  avRenderPanel(); $('#avPanel').classList.add('open'); $('#avPanel').setAttribute('aria-hidden','false');
+  $('#avGo').onclick = () => {
+    store.set('bkf_avatar', AV.look); T.ev('avatar_done', { props:{ g:AV.look.g, hair:AV.look.hair, hat:AV.look.hat, top:AV.look.top, bot:AV.look.bot } });
+    AV.creating = false; camera.layers.disable(1);
+    $('#avPanel').classList.remove('open'); $('#avPanel').setAttribute('aria-hidden','true'); $('#viewBtn').style.display = '';
+    onDone();
+  };
+}
+$('#viewBtn').onclick = () => { AV.view = AV.view === 'first' ? 'third' : 'first'; $('#viewBtn').textContent = AV.view === 'first' ? '👤 3人称' : '👁 1人称';
+  if (AV.view === 'third') camera.layers.enable(1); else camera.layers.disable(1); T.ev('view', { props:{ view:AV.view } }); };
+
+/* --- 鏡（通路の角。実際のAldwychにも角に鏡がある） --- */
+function addMirror(){
+  const w = 1.0, h = 1.6;
+  const mir = new Reflector(new THREE.PlaneGeometry(w, h), { textureWidth:512, textureHeight:820, color:0xb8bcbf });
+  mir.camera.layers.enableAll();   // 鏡には自分も映る
+  const g = new THREE.Group(); g.add(mir);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(w + .08, h + .08, .04), new THREE.MeshBasicMaterial({ color:0x15130f })); frame.position.z = -.025; g.add(frame);
+  g.position.set(-38.12, 2.6 + 1.3, 8.15); g.rotation.y = Math.atan2(-.95, -.31);
+  scene.add(g); AV.mirror = mir; AV.mirrorG = g;
+}
+
+/* --- NPC：店の外に18人、店の中に4〜10人。プレイヤーっぽく歩き回る --- */
+const NPC_ZONES = [
+  { id:'vest', n:2, pts:() => [THREE.MathUtils.randFloat(-65.4, -64.0), THREE.MathUtils.randFloat(4.8, 7.2)], y:() => 9 },
+  { id:'hallU', n:3, pts:() => [THREE.MathUtils.randFloat(-63, -56.3), THREE.MathUtils.randFloat(1, 11)], y:() => 9 },
+  { id:'hallP', n:3, pts:() => [THREE.MathUtils.randFloat(-53.8, -50.4), THREE.MathUtils.randFloat(1, 11)], y:() => 9 },
+  { id:'spiral', n:2, spiral:true },
+  { id:'junc', n:3, pts:() => [THREE.MathUtils.randFloat(-43.6, -38.8), THREE.MathUtils.randFloat(3.8, 8.2)], y:() => 2.6 },
+  { id:'pass', n:5, pts:() => [THREE.MathUtils.randFloat(-37, -11), THREE.MathUtils.randFloat(5.45, 6.55)], y:(x) => navY(NAVBY.passage, x, 6, 0) },
+  { id:'shop', n:0, pts:() => [THREE.MathUtils.randFloat(-.3, .02), THREE.MathUtils.randFloat(-13.5, 13.5)], y:() => 0 },
+];
+const NPCS = [];
+async function spawnNPCs(){
+  await Promise.all([avLoad('m'), avLoad('f')]);
+  NPC_ZONES.find(z => z.id === 'shop').n = 4 + Math.floor(Math.random() * 7);
+  for (const z of NPC_ZONES.filter(z => UPPER.on || z.id === 'shop')) for (let i = 0; i < z.n; i++){
+    const av = avMake(avRandomLook()), n = { av, z, speed:THREE.MathUtils.randFloat(1.15, 1.6), wait:Math.random() * 2 };
+    if (z.spiral){ n.t = Math.random() * 3*Math.PI; n.dir = Math.random() < .5 ? 1 : -1; }
+    else { const [x, zz] = z.pts(); n.x = x; n.zz = zz; [n.tx, n.tz] = z.pts(); }
+    NPCS.push(n);
+  }
+}
+function updateNPCs(dt){
+  const px = state.pos.x, pz = state.pos.z;
+  for (const n of NPCS){
+    const r = n.av.root;
+    let x, y, zz, yaw, sp = 0;
+    if (n.z.spiral){
+      const R = 1.45, w = n.speed / R * n.dir; n.t += w * dt;
+      if (n.t > 3*Math.PI - .2 || n.t < .2){ n.dir *= -1; n.t = clamp(n.t, .2, 3*Math.PI - .2); }
+      x = SPIRAL.cx + R * Math.cos(n.t); zz = SPIRAL.cz - R * Math.sin(n.t); y = spHeight(n.t); sp = n.speed;
+      yaw = Math.atan2(-Math.sin(n.t) * n.dir, -Math.cos(n.t) * n.dir);
+    } else {
+      if (n.wait > 0){ n.wait -= dt; }
+      else {
+        const dx = n.tx - n.x, dz = n.tz - n.zz, d = Math.hypot(dx, dz);
+        if (d < .25){ [n.tx, n.tz] = n.z.pts(); if (Math.random() < .35) n.wait = 1 + Math.random() * 3; }
+        else { const st = Math.min(d, n.speed * dt); n.x += dx / d * st; n.zz += dz / d * st; sp = n.speed; n.yaw = Math.atan2(dx, dz); }
+      }
+      x = n.x; zz = n.zz; y = n.z.y(x); yaw = n.yaw ?? 0;
+    }
+    const far = Math.hypot(x - px, zz - pz) > 24 || Math.abs(y - state.fy) > 4.5 || (AV.creating && x < -66);   // 遠い・別の階・アバター作成中の目の前は描かない
+    r.visible = !far; if (far) continue;
+    r.position.set(x, y, zz);
+    r.rotation.y += wrapA(yaw - r.rotation.y) * Math.min(1, dt * 6);
+    avStep(n.av, dt, sp);
+  }
+}
+function updateSelfAvatar(dt){
+  const a = AV.self; if (!a) return;
+  if (AV.creating){ // 作成中：入口で、カメラの前に立つ
+    a.root.position.set(-69.9, 10.2, 6.0); a.root.rotation.y = -Math.PI/2; avStep(a, dt, 0);
+    camera.position.set(-72.3, 10.2 + 1.45, 6.0); camera.lookAt(-69.9, 10.2 + 1.0, 6.0); return true;
+  }
+  a.root.position.set(state.pos.x, state.eyeY ?? state.fy, state.pos.z);
+  a.root.rotation.y = state.yaw + Math.PI;
+  avStep(a, dt, Math.hypot(state.vel.x, state.vel.z));
+  if (AV.mirror) AV.mirror.visible = UPPER.on && Math.hypot(state.pos.x + 38.1, state.pos.z - 8.1) < 13 && Math.abs(state.fy - 2.6) < 1.2;
+  if (AV.view === 'third' && !state.fly && !state.dig){ // 3人称：後ろから
+    const back = inStation() || state.reg === 'corridor' ? 1.7 : 2.4;
+    camera.position.set(state.pos.x + Math.sin(state.yaw) * back, (state.eyeY ?? state.fy) + 1.95, state.pos.z + Math.cos(state.yaw) * back);
+    camera.rotation.set(state.pitch - .18, state.yaw, 0);
+  }
+  return false;
+}
+
 /* ===== ループ ===== */
 const clock = new THREE.Clock();
 function updateTrain(time){
@@ -2237,6 +2444,7 @@ function frame(){
   state.eyeY = (state.eyeY === undefined ? state.fy : state.eyeY + (state.fy - state.eyeY) * Math.min(1, dt * 12));   // 段差でガクッとしない
   camera.position.set(state.pos.x + Math.cos(state.yaw) * sway, state.eyeY + 1.6 + bob, state.pos.z - Math.sin(state.yaw) * sway);
   camera.rotation.set(state.pitch, state.yaw, -sway * .25);
+  updateSelfAvatar(dt); if (NPCS.length) updateNPCs(dt);
   if (marker.visible){ marker.userData.t += dt; const s = 1 + Math.sin(marker.userData.t * 6) * .12; marker.scale.set(s, 1, s); }
   drawMap(performance.now());
   for (const slot of animated){
@@ -2317,7 +2525,13 @@ function toast(msg, acts){
     setTimeout(() => enterDig(dlSlot, { open:!!dlItem }), 300);
   }
   if (UPPER.on && !dlSlot){ startAtEntrance(); $('#howTo').innerHTML = '終電後のストランド駅。改札を抜けて、<br>螺旋階段の下のホームが店。'; }
-  enter.onclick = () => { state.enteredAt = performance.now(); T.ev('enter', { value:Math.round((performance.now() - loadedAt)/100)/10, props:{ start: UPPER.on && !dlSlot ? 'entrance' : 'platform' } }); state.started = true; $('#intro').classList.add('hide'); cvs.style.cursor = 'grab'; setTimeout(() => toast(inStation() ? 'ようこそ。改札の先、螺旋階段を下りたホームが店だよ' : 'ようこそ、終電後のBONKNOW FREAKS駅へ'), 500); showCoach(); };
+  if (UPPER.on){ addMirror(); spawnNPCs().catch(e => console.warn('npc', e)); }
+  else spawnNPCs().catch(e => console.warn('npc', e));
+  const startPlay = () => { state.enteredAt = performance.now(); T.ev('enter', { value:Math.round((performance.now() - loadedAt)/100)/10, props:{ start: UPPER.on && !dlSlot ? 'entrance' : 'platform' } }); state.started = true; $('#intro').classList.add('hide'); cvs.style.cursor = 'grab'; setTimeout(() => toast(inStation() ? 'ようこそ。改札の先、螺旋階段を下りたホームが店だよ' : 'ようこそ、終電後のBONKNOW FREAKS駅へ'), 500); showCoach(); };
+  enter.onclick = () => {
+    if (UPPER.on && !dlSlot){ $('#intro').classList.add('hide'); avOpenCreator(startPlay).catch(e => { console.warn('avatar', e); startPlay(); }); }
+    else startPlay();
+  };
   frame();
 })().catch(e => { console.error(e); $('#err').style.display = 'flex'; $('#err').textContent = '読み込みに失敗しました：' + e.message; });
 </script>
