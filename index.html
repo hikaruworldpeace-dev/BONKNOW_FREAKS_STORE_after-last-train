@@ -600,7 +600,7 @@ try {
   $('#err').style.display='flex'; $('#err').textContent='このブラウザでは3D表示（WebGL）が使えません。別のブラウザでお試しください。';
   throw e;
 }
-renderer.setPixelRatio(Math.min(devicePixelRatio, IS_TOUCH ? 1.5 : 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, IS_TOUCH ? 1.3 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = .95;
@@ -1825,6 +1825,7 @@ $('#backBtn').onclick = () => { if ($('#panel').classList.contains('open')) navC
 /* --- 売り場ナビ --- */
 const NAV = [
   { k:'IN', label:'入口', go:() => { navReset(); if (state.dig){ state.dig = null; document.body.classList.remove('digging'); renderDig(); } flyTo(-1.6, 13.8, .14, -.02); } },
+  { k:'OUT', label:'出口', go:() => { if (!UPPER.on){ toast('いまは駅の外には出られないよ'); return; } navReset(); if (state.dig){ state.dig = null; document.body.classList.remove('digging'); renderDig(); } flyTo(-4.2, 6.0, Math.PI/2, .02, () => toast('階段を上がると、改札まで戻れるよ'), 1.4); } },
   ...ZONES.map(z => ({ k:z.id, label:z.label.replace(/^\d+ — /,''), go:() => { const l = zoneSlots(z.id); if (l.length) enterDig(l[0]); } })),
 ];
 NAV.forEach(n => { const b = document.createElement('button'); b.className = 'btn'; b.innerHTML = `<small>${n.k}</small>`; b.append(n.label); b.onclick = () => { closePanel(); T.ev('nav', { zone:n.k }); T.method('nav'); n.go(); }; $('#nav').appendChild(b); });
@@ -2241,7 +2242,8 @@ function drawBoard(now){
 const RB = [
   ['female_adult_01','f'],['female_adult_03','f'],['female_adult_07','f'],['female_adult_08','f'],['female_adult_12','f'],['female_adult_13','f'],
   ['male_adult_03','m'],['male_adult_04','m'],['male_adult_06','m'],['male_adult_09','m'],['male_adult_17','m'],['male_adult_18','m'],
-].map(([id, g], i) => ({ id, g, url:`assets/rb/rb_${id}.glb?v=1`, label:(g === 'f' ? 'F' : 'M') + String(i % 6 + 1).padStart(2,'0') }));
+].map(([id, g]) => ({ id, g, url:`assets/rb/rb_${id}.glb?v=1` }));
+RB.forEach(r => { r.label = (r.g === 'f' ? 'F' : 'M') + String(RB.filter(x => x.g === r.g).indexOf(r) + 1).padStart(2,'0'); });
 const RB_BY = Object.fromEntries(RB.map(r => [r.id, r]));
 const RB_WALK_SPEED = 1.3;   // Rocketboxの歩きモーションの速さ（m/秒）
 const AV = { src:{}, clips:{}, loading:{}, list:[], self:null, look:null, view:'first', mirror:null };
@@ -2317,6 +2319,39 @@ function addMirror(){
   scene.add(g); AV.mirror = mir; AV.mirrorG = g;
 }
 
+/* --- ホームへの一本道：両側の壁を鏡張りに、足元にフットライト（映画館に入る前のワクワク） --- */
+function addPassageMirrors(){
+  const X0 = -38, X1 = -9.4, L = X1 - X0, Y0 = 1.65, Y1 = 4.7, H = Y1 - Y0, slope = Math.atan2(1.7 - 2.6, L);
+  const dpr = Math.min(devicePixelRatio, 1.5), tw = Math.round(innerWidth * dpr * .5), th = Math.round(innerHeight * dpr * .5);
+  AV.passMirrors = [];
+  for (const [z, ry] of [[4.81, 0], [7.19, Math.PI]]){
+    const m = new Reflector(new THREE.PlaneGeometry(L, H), { textureWidth:tw, textureHeight:th, color:0x9a9ea2 });
+    m.camera.layers.enableAll(); m.position.set((X0 + X1)/2, (Y0 + Y1)/2, z); m.rotation.y = ry;
+    scene.add(m); AV.passMirrors.push(m);
+  }
+  // ポスター（BONKNOWのロゴ）は今まで通り鏡の手前に
+  const logo = new THREE.TextureLoader().load('assets/bonknow_logo_white.png'); logo.colorSpace = THREE.SRGBColorSpace;
+  const pm = new THREE.MeshBasicMaterial({ color:0x0b0b0d }), lm = new THREE.MeshBasicMaterial({ map:logo, transparent:true });
+  for (const x of [-35, -29, -23, -17, -12]){
+    const fy = 2.6 + (x + 38) / L * -0.9, g = new THREE.Group();
+    const bg = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 1.5), pm); g.add(bg);
+    const lg = new THREE.Mesh(new THREE.PlaneGeometry(.8, .8 * 276/1126), lm); lg.position.set(0, .05, .002); g.add(lg);
+    g.position.set(x, fy + 1.75, 4.83); scene.add(g);
+  }
+  // フットライト：床ぎわの光の線＋床にこぼれる光
+  const led = new THREE.MeshBasicMaterial({ color:new THREE.Color(0xffd9a0).multiplyScalar(2.2), toneMapped:false });
+  const glowTex = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 64; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 64); gr.addColorStop(0, 'rgba(255,214,150,.55)'); gr.addColorStop(1, 'rgba(255,214,150,0)'); g.fillStyle = gr; g.fillRect(0, 0, 4, 64); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const glow = new THREE.MeshBasicMaterial({ map:glowTex, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending });
+  for (const [z, dir] of [[4.86, 1], [7.14, -1]]){
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(L, .025, .03), led);
+    strip.position.set((X0 + X1)/2, (2.6 + 1.7)/2 + .05, z); strip.rotation.z = slope; scene.add(strip);
+    const gl = new THREE.Mesh(new THREE.PlaneGeometry(L, .45), glow);
+    gl.rotation.set(-Math.PI/2, 0, 0); gl.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), slope);
+    gl.geometry.rotateZ(dir > 0 ? 0 : Math.PI);
+    gl.position.set((X0 + X1)/2, (2.6 + 1.7)/2 + .012, z + dir * .23); scene.add(gl);
+  }
+}
+
 /* --- NPC：店の外に18人、店の中に4〜10人。プレイヤーっぽく歩き回る --- */
 const NPC_ZONES = [
   { id:'vest', n:2, pts:() => [THREE.MathUtils.randFloat(-65.4, -64.0), THREE.MathUtils.randFloat(4.8, 7.2)], y:() => 9 },
@@ -2359,11 +2394,15 @@ function updateNPCs(dt){
       }
       x = n.x; zz = n.zz; y = n.z.y(x); yaw = n.yaw ?? 0;
     }
-    const far = Math.hypot(x - px, zz - pz) > 24 || Math.abs(y - state.fy) > 4.5 || (AV.creating && x < -66);   // 遠い・別の階・アバター作成中の目の前は描かない
-    r.visible = !far; if (far) continue;
+    const dx = x - px, dz = zz - pz, dist = Math.hypot(dx, dz);
+    const behind = dist > 3.5 && (dx * -Math.sin(state.yaw) + dz * -Math.cos(state.yaw)) / dist < -.35 && AV.view === 'first' && !(AV.passMirrors && AV.passMirrors[0].visible);
+    const far = dist > 22 || Math.abs(y - state.fy) > 4.5 || (AV.creating && x < -66) || behind;   // 遠い・別の階・真後ろは描かない
+    r.visible = !far; if (far){ n.acc = (n.acc || 0) + dt; continue; }
     r.position.set(x, y, zz);
     r.rotation.y += wrapA(yaw - r.rotation.y) * Math.min(1, dt * 6);
-    avStep(n.av, dt, sp);
+    n.acc = (n.acc || 0) + dt;
+    if (dist > 11 && (n.tick = (n.tick || 0) + 1) % 2) continue;   // 少し遠い人は2フレームに1回
+    avStep(n.av, Math.min(n.acc, .1), sp); n.acc = 0;
   }
 }
 function updateSelfAvatar(dt){
@@ -2374,8 +2413,12 @@ function updateSelfAvatar(dt){
   }
   a.root.position.set(state.pos.x, state.eyeY ?? state.fy, state.pos.z);
   a.root.rotation.y = state.yaw + Math.PI;
-  avStep(a, dt, Math.hypot(state.vel.x, state.vel.z));
   if (AV.mirror) AV.mirror.visible = UPPER.on && Math.hypot(state.pos.x + 38.1, state.pos.z - 8.1) < 13 && Math.abs(state.fy - 2.6) < 1.2;
+  const inPass = UPPER.on && ['passage','junction','landing','stairs','doorBot'].includes(state.reg);
+  if (AV.passMirrors) AV.passMirrors.forEach(m => m.visible = inPass);
+  const selfSeen = AV.view === 'third' || (AV.mirror && AV.mirror.visible) || inPass;
+  a.root.visible = selfSeen; if (!selfSeen) return false;
+  avStep(a, dt, Math.hypot(state.vel.x, state.vel.z));
   if (AV.view === 'third' && !state.fly && !state.dig){ // 3人称：後ろから
     const back = inStation() || state.reg === 'corridor' ? 1.7 : 2.4;
     camera.position.set(state.pos.x + Math.sin(state.yaw) * back, (state.eyeY ?? state.fy) + 1.95, state.pos.z + Math.cos(state.yaw) * back);
@@ -2483,7 +2526,7 @@ function toast(msg, acts){
     setTimeout(() => enterDig(dlSlot, { open:!!dlItem }), 300);
   }
   if (UPPER.on && !dlSlot){ startAtEntrance(); $('#howTo').innerHTML = '終電後のストランド駅。改札を抜けて、<br>螺旋階段の下のホームが店。'; }
-  if (UPPER.on){ addMirror(); spawnNPCs().catch(e => console.warn('npc', e)); }
+  if (UPPER.on){ addMirror(); addPassageMirrors(); spawnNPCs().catch(e => console.warn('npc', e)); }
   else spawnNPCs().catch(e => console.warn('npc', e));
   const startPlay = () => { state.enteredAt = performance.now(); T.ev('enter', { value:Math.round((performance.now() - loadedAt)/100)/10, props:{ start: UPPER.on && !dlSlot ? 'entrance' : 'platform' } }); state.started = true; $('#intro').classList.add('hide'); cvs.style.cursor = 'grab'; setTimeout(() => toast(inStation() ? 'ようこそ。改札の先、螺旋階段を下りたホームが店だよ' : 'ようこそ、終電後のBONKNOW FREAKS駅へ'), 500); showCoach(); };
   enter.onclick = () => {
