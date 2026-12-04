@@ -609,6 +609,7 @@ const state = {
   pos: new THREE.Vector3(-1.6, 0, 13.8), yaw: 0.14, pitch: -0.02, tyaw: 0.14, tpitch: -0.02, vel: new THREE.Vector3(), bobAmp: 0, walk: null, dig: null,
   items: {}, slots: {}, hovered: null, selected: null, started: false, fly: null,
   cart: [], cartLines: {}, cartId: null, checkoutUrl: null,
+  fy: 0, reg: 'platform', spT: 0, gatePassed: false,   // 床の高さ・今いるエリア・螺旋階段の回転位置
 };
 const interactables = [];
 const animated = [];
@@ -800,7 +801,30 @@ function build(){
 
 /* ===== Blenderで作った駅（光を焼き込み済み）を読み込む ===== */
 const ENV = [];
-const STATION_GLB = 'assets/station_baked.glb?v=3';
+const STATION_GLB = 'assets/station_baked.glb?v=4';
+const UPPER_GLB = 'assets/station_upper.glb?v=1';   // ストランド側の入口・切符売り場・螺旋階段・通路（Blenderで焼き込み）
+async function loadUpper(onProgress){
+  const draco = new DRACOLoader(); draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
+  const loader = new GLTFLoader(); loader.setDRACOLoader(draco);
+  const gltf = await loader.loadAsync(UPPER_GLB, e => { if (e.total) onProgress(e.loaded / e.total); });
+  const root = gltf.scene;
+  for (const o of [...root.children]) if (!/^BK_/.test(o.name)) o.removeFromParent();
+  root.traverse(o => { if (!o.isMesh) return; const map = o.material.map;
+    if (map){ map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = renderer.capabilities.getMaxAnisotropy(); }
+    o.material = new THREE.MeshBasicMaterial({ map, color:0xffffff }); o.matrixAutoUpdate = false; o.updateMatrix(); });
+  scene.add(root);
+}
+function startAtEntrance(){ // ストランド側の入口（閉まった扉の内側）からスタート
+  state.pos.set(-72.0, 0, 6.0); state.yaw = state.tyaw = -Math.PI/2; state.pitch = state.tpitch = -.03;
+  state.reg = 'vestTop'; state.fy = 10.2; state.eyeY = 10.2; state.gatePassed = false;
+}
+function gateBeep(){
+  state.gatePassed = true; haptic(15);
+  if (audio.on){ const A = audio.ctx, t = A.currentTime;
+    for (const [f, d] of [[1320, 0], [1760, .09]]){ const o = A.createOscillator(), g = A.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(.0001, t + d); g.gain.exponentialRampToValueAtTime(.12, t + d + .01); g.gain.exponentialRampToValueAtTime(.0001, t + d + .12); o.connect(g).connect(audio.master); o.start(t + d); o.stop(t + d + .14); } }
+  T.ev('gate_pass', { value:Math.round((performance.now() - (state.enteredAt || performance.now()))/100)/10 });
+  toast('改札を通過。螺旋階段を下りて、ホームの店へ');
+}
 async function loadStation(onProgress){
   const draco = new DRACOLoader(); draco.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/');
   const loader = new GLTFLoader(); loader.setDRACOLoader(draco);
@@ -1806,7 +1830,7 @@ addEventListener('keyup', e => { keys[e.code] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 
 /* --- 当たり判定 --- */
-function collide(p){
+function collide(p){ // ホームの中だけの当たり判定（テーブルを避ける）
   p.x = clamp(p.x, -2.0, .15);
   p.z = clamp(p.z, -14.4, 14.4);
   for (const t of TABLES){
@@ -1818,6 +1842,81 @@ function collide(p){
   }
 }
 
+/* --- 駅の歩ける場所：ストランド側の入口 → 切符売り場（改札）→ 螺旋階段 → 長い通路 → 階段 → ホーム（店）
+   Blender（Aldwych駅がお手本）の寸法そのまま。y は床の高さ。隣のエリアへは床の高さがつながっている時だけ移れる --- */
+const SPIRAL = { cx:-47, cz:6, rIn:.62, rOut:2.12, T0:.35, T1:3*Math.PI - .35, Z0:2.6, Z1:9.0 };
+const GATE_X = -55, GATES_Z = [11.6, 9.4, 7.2, 5.0, 2.8, 0.6];
+const WALK = [
+  { id:'vestTop',   x0:-72.6, x1:-67.95, z0:4.35, z1:7.65, ya:10.2 },
+  { id:'vestSteps', x0:-68.05, x1:-65.5, z0:4.35, z1:7.65, ya:10.2, yb:9.0, xa:-68.0, xb:-65.6 },
+  { id:'vestLow',   x0:-65.7, x1:-63.6, z0:4.35, z1:7.65, ya:9.0 },
+  { id:'hall',      x0:-63.75, x1:-49.8, z0:.35, z1:11.65, ya:9.0,
+    block: GATES_Z.map(z => [GATE_X - .95, GATE_X + .95, z - .42, z + .42]) },
+  { id:'doorTop',   x0:-50.0, x1:-48.85, z0:5.45, z1:6.55, ya:9.0 },
+  { id:'spiral',    spiral:true },
+  { id:'doorBot',   x0:-45.15, x1:-44.0, z0:5.45, z1:6.55, ya:2.6 },
+  { id:'junction',  x0:-44.2, x1:-38.3, z0:3.3, z1:8.7, ya:2.6 },
+  { id:'passage',   x0:-38.5, x1:-9.3, z0:5.1, z1:6.9, ya:2.6, yb:1.7, xa:-38.0, xb:-9.4 },
+  { id:'landing',   x0:-9.5, x1:-8.95, z0:5.4, z1:6.6, ya:1.7 },
+  { id:'stairs',    x0:-9.0, x1:-6.15, z0:5.4, z1:6.6, ya:1.7, yb:0, xa:-9.0, xb:-6.2 },
+  { id:'corridor',  x0:-6.25, x1:-1.9, z0:5.4, z1:6.6, ya:0 },
+  { id:'platform',  platform:true },
+];
+const NAVBY = Object.fromEntries(WALK.map(r => [r.id, r]));
+const UPPER = { on:false };   // 改札〜通路のBlenderデータを読み込めたら true
+function spAngle(x, z){ return Math.atan2(SPIRAL.cz - z, x - SPIRAL.cx); }   // Blenderの角度（反時計回り）
+function spHeight(t){ return SPIRAL.Z0 + clamp((t - SPIRAL.T0) / (SPIRAL.T1 - SPIRAL.T0), 0, 1) * (SPIRAL.Z1 - SPIRAL.Z0); }
+function spUnwrap(x, z, tRef){ const a = spAngle(x, z); return tRef + wrapA(a - tRef); }
+function navY(r, x, z, tRef){
+  if (r.platform) return 0;
+  if (r.spiral) return spHeight(spUnwrap(x, z, tRef));
+  if (r.yb === undefined) return r.ya;
+  const k = clamp((x - r.xa) / (r.xb - r.xa), 0, 1); return r.ya + (r.yb - r.ya) * k;
+}
+function navIn(r, x, z, tRef){
+  if (r.platform){
+    if (x < -2.0 || x > .15 || z < -14.4 || z > 14.4) return false;
+    for (const t of TABLES) if (x > -1.75 && x < -.35 && z > t.z - 1.15 && z < t.z + 1.15) return false;
+    return true;
+  }
+  if (r.spiral){
+    const d = Math.hypot(x - SPIRAL.cx, z - SPIRAL.cz); if (d < SPIRAL.rIn || d > SPIRAL.rOut) return false;
+    const t = spUnwrap(x, z, tRef); return t > -.7 && t < 3*Math.PI + .7;
+  }
+  if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) return false;
+  if (r.block) for (const b of r.block) if (x > b[0] && x < b[1] && z > b[2] && z < b[3]) return false;
+  return true;
+}
+// 螺旋階段に入る瞬間：今の床の高さに一番近い周回を選ぶ
+function spEnterT(x, z, y){ const a = spAngle(x, z); let best = a, bd = 1e9; for (let k = -1; k <= 2; k++){ const t = a + 2*Math.PI*k, d = Math.abs(spHeight(t) - y); if (d < bd){ bd = d; best = t; } } return best; }
+function navTry(x, z){
+  const cur = NAVBY[state.reg];
+  if (navIn(cur, x, z, state.spT)){ if (cur.spiral) state.spT = spUnwrap(x, z, state.spT); state.fy = navY(cur, x, z, state.spT); return true; }
+  for (const r of WALK){
+    if (r === cur) continue;
+    const tRef = r.spiral ? spEnterT(x, z, state.fy) : 0;
+    if (!navIn(r, x, z, tRef)) continue;
+    const y = navY(r, x, z, tRef);
+    if (Math.abs(y - state.fy) > .45) continue;   // 上の階と下の階は、つながっている所でしか移れない
+    state.reg = r.id; if (r.spiral) state.spT = tRef; state.fy = y; return true;
+  }
+  return false;
+}
+function navMove(before){ // 壁にぶつかったら、壁ぞいにすべる
+  const p = state.pos;
+  if (!UPPER.on){ collide(p); return; }
+  if (navTry(p.x, p.z)) return;
+  if (navTry(p.x, before.z)){ p.z = before.z; return; }
+  if (navTry(before.x, p.z)){ p.x = before.x; return; }
+  p.x = before.x; p.z = before.z;
+}
+function navRegionAt(x, z){ // 瞬間移動の着地先（ホーム優先）
+  if (navIn(NAVBY.platform, x, z, 0) || (x > -2.2 && x < .4 && Math.abs(z) < 15)) return 'platform';
+  for (const r of WALK) if (!r.spiral && !r.platform && navIn(r, x, z, 0)) return r.id;
+  return null;
+}
+function inStation(){ return UPPER.on && state.reg !== 'platform' && state.reg !== 'corridor'; }
+
 /* --- 移動（加減速・タップ移動・視点のなめらかさ） --- */
 const joy = { x:0, y:0, id:null, cx:0, cy:0 };
 let wheel = 0, bobT = 0, stuckT = 0;
@@ -1826,6 +1925,9 @@ function updateMove(dt, rawDt){
     const f = state.fly; f.t = Math.min(1, f.t + Math.min(rawDt, .25) / f.dur);
     const e = f.t < .5 ? 4*f.t*f.t*f.t : 1 - Math.pow(-2*f.t+2, 3)/2;
     state.pos.x = f.fx + (f.tx-f.fx)*e; state.pos.z = f.fz + (f.tz-f.fz)*e;
+    if (f.fy0 === undefined){ f.fy0 = state.fy; f.reg1 = (UPPER.on && navRegionAt(f.tx, f.tz)) || state.reg; f.fy1 = f.reg1 === state.reg ? state.fy : navY(NAVBY[f.reg1], f.tx, f.tz, state.spT); }
+    state.fy = f.fy0 + (f.fy1 - f.fy0) * e;
+    if (f.t >= 1) state.reg = f.reg1;
     state.yaw = state.tyaw = f.fy + (f.ty-f.fy)*e; state.pitch = state.tpitch = f.fp + (f.tp-f.fp)*e;
     if (f.t >= 1){ state.fly = null; f.onDone && f.onDone(); }
     return;
@@ -1864,7 +1966,8 @@ function updateMove(dt, rawDt){
   state.vel.lerp(target, k);
   const before = state.pos.clone();
   state.pos.addScaledVector(state.vel, dt);
-  collide(state.pos);
+  navMove(before);
+  if (UPPER.on && !state.gatePassed && before.x < GATE_X && state.pos.x >= GATE_X && state.reg === 'hall') gateBeep();
   if (state.walk){ stuckT = before.distanceTo(state.pos) < .002 ? stuckT + dt : 0; if (stuckT > .4){ state.walk = null; marker.visible = false; } }
   const spd = state.vel.length();
   bobT += dt * spd * 2.4;
@@ -1879,9 +1982,9 @@ const marker = new THREE.Mesh(new THREE.RingGeometry(.16, .22, 40).rotateX(-Math
 marker.visible = false; marker.position.y = .01; scene.add(marker);
 function walkTo(x, z, src='tap'){
   T.method(src);
-  const p = new THREE.Vector3(x, 0, z); collide(p);
+  const p = new THREE.Vector3(x, 0, z); if (!UPPER.on || state.reg === 'platform') collide(p);
   state.walk = { x:p.x, z:p.z }; stuckT = 0;
-  marker.position.set(p.x, .01, p.z); marker.visible = true; marker.userData.t = 0;
+  marker.position.set(p.x, state.fy + .01, p.z); marker.visible = true; marker.userData.t = 0;
 }
 
 /* --- ポインター：左手スティック／右手で見回す／タップ --- */
@@ -1914,7 +2017,8 @@ function handleTap(cx, cy){
   if (zh){ const l = zoneSlots(zh.object.userData.zone); if (l.length){ enterDig(l[Math.floor(l.length/2)]); return; } }
   if (state.dig) return;
   const p = new THREE.Vector3();
-  if (ray.ray.intersectPlane(floorPlane, p) && p.distanceTo(state.pos) < 26){ walkTo(p.x, p.z); hideCoach(); }
+  floorPlane.constant = -state.fy;
+  if (ray.ray.intersectPlane(floorPlane, p) && Math.hypot(p.x - state.pos.x, p.z - state.pos.z) < 26){ walkTo(p.x, p.z); hideCoach(); }
 }
 const cvs = renderer.domElement;
 const ptrs = new Map();
@@ -1993,9 +2097,31 @@ const mapC = $('#map'), mapG = mapC.getContext('2d');
 let mapLast = 0;
 function sizeMap(){ const r = mapC.getBoundingClientRect(), dpr = Math.min(devicePixelRatio, 2); mapC.width = Math.round(r.width * dpr); mapC.height = Math.round(r.height * dpr); }
 const mx = z => (15 - z) / 30, my = x => (x + 3.3) / 3.9;
+const LEVEL_COL = y => y > 8 ? 'rgba(46,140,96,.85)' : y > 1 ? 'rgba(232,226,206,.6)' : 'rgba(158,155,149,.55)';
+function drawStationMap(){ // 入口〜ホームの全体図（左が入口、右がホーム）
+  const W = mapC.width, H = mapC.height, g = mapG, S = W / mapC.clientWidth || 1, P = 6 * S;
+  const X0 = -74, X1 = 1, Z0 = -.5, Z1 = 12.5;
+  const X = x => P + (x - X0) / (X1 - X0) * (W - P*2), Y = z => P + (z - Z0) / (Z1 - Z0) * (H - P*2);
+  g.clearRect(0,0,W,H); g.fillStyle = 'rgba(10,11,16,.82)'; g.fillRect(0,0,W,H);
+  for (const r of WALK){
+    if (r.spiral || r.platform) continue;
+    g.fillStyle = LEVEL_COL(Math.max(r.ya, r.yb ?? r.ya)); g.fillRect(X(r.x0), Y(r.z0), X(r.x1) - X(r.x0), Y(r.z1) - Y(r.z0));
+  }
+  g.fillStyle = 'rgba(158,155,149,.55)'; g.fillRect(X(-2), Y(Z0), X(.15) - X(-2), H - P*2);
+  g.strokeStyle = 'rgba(232,226,206,.85)'; g.lineWidth = 1.5 * S; g.beginPath(); g.arc(X(SPIRAL.cx), Y(SPIRAL.cz), (X(SPIRAL.cx + SPIRAL.rOut) - X(SPIRAL.cx)), 0, Math.PI*2); g.stroke();
+  g.fillStyle = '#e32017'; for (const z of GATES_Z) g.fillRect(X(GATE_X - .7), Y(z - .2), X(GATE_X + .7) - X(GATE_X - .7), Y(z + .2) - Y(z - .2));
+  g.font = `700 ${8*S}px "Space Mono", monospace`; g.fillStyle = 'rgba(242,239,230,.9)'; g.textBaseline = 'top';
+  g.fillText('ENTRANCE', X(-73), Y(Z0) + 1); g.fillText('BOOKING HALL', X(-63), Y(Z0) + 1); g.fillText('PASSAGE', X(-30), Y(Z0) + 1);
+  g.fillStyle = '#ff2bd6'; g.fillText('SHOP →', X(-8.5), Y(Z0) + 1);
+  const px = X(state.pos.x), py = Y(state.pos.z), fx = -Math.sin(state.yaw), fz = -Math.cos(state.yaw), L = 13 * S;
+  g.fillStyle = 'rgba(0,229,255,.25)'; g.beginPath(); g.moveTo(px, py);
+  for (const a of [.5, -.5]){ const c = Math.cos(a), sn = Math.sin(a); g.lineTo(px + (fx*c - fz*sn)*L, py + (fx*sn + fz*c)*L); } g.fill();
+  g.fillStyle = '#00e5ff'; g.beginPath(); g.arc(px, py, 3.2 * S, 0, Math.PI*2); g.fill();
+}
 function drawMap(now){
   if (now - mapLast < 80) return; mapLast = now;
   const W = mapC.width, H = mapC.height, g = mapG; if (!W) return;
+  if (inStation()){ drawStationMap(); return; }
   const P = 6 * (W / mapC.clientWidth || 1), w = W - P*2, h = H - P*2;
   const X = z => P + mx(z) * w, Y = x => P + my(x) * h;
   g.clearRect(0,0,W,H);
@@ -2018,6 +2144,7 @@ function drawMap(now){
   g.fillStyle = '#00e5ff'; g.beginPath(); g.arc(px, py, 3.2 * (W / mapC.clientWidth || 1), 0, Math.PI*2); g.fill();
 }
 mapC.addEventListener('click', e => {
+  if (inStation()){ toast('地図：入口 → 改札 → 螺旋階段 → 通路 → ホーム（店）', [{ label:'ホームの店へワープ', pri:true, fn:() => { T.ev('warp', { props:{ from:state.reg } }); flyTo(-1.6, 13.8, .14, -.02, null, 1.6); } }]); return; }
   const r = mapC.getBoundingClientRect(), P = 6;
   const u = (e.clientX - r.left - P) / (r.width - P*2), v = (e.clientY - r.top - P) / (r.height - P*2);
   const z = 15 - u * 30, x = v * 3.9 - 3.3;
@@ -2107,7 +2234,8 @@ function frame(){
   const rawDt = clock.getDelta(), dt = Math.min(rawDt, .05), time = clock.elapsedTime;
   updateMove(dt, rawDt);
   const bob = Math.sin(bobT) * .022 * state.bobAmp, sway = Math.cos(bobT * .5) * .012 * state.bobAmp;
-  camera.position.set(state.pos.x + Math.cos(state.yaw) * sway, 1.6 + bob, state.pos.z - Math.sin(state.yaw) * sway);
+  state.eyeY = (state.eyeY === undefined ? state.fy : state.eyeY + (state.fy - state.eyeY) * Math.min(1, dt * 12));   // 段差でガクッとしない
+  camera.position.set(state.pos.x + Math.cos(state.yaw) * sway, state.eyeY + 1.6 + bob, state.pos.z - Math.sin(state.yaw) * sway);
   camera.rotation.set(state.pitch, state.yaw, -sway * .25);
   if (marker.visible){ marker.userData.t += dt; const s = 1 + Math.sin(marker.userData.t * 6) * .12; marker.scale.set(s, 1, s); }
   drawMap(performance.now());
@@ -2166,8 +2294,13 @@ function toast(msg, acts){
   if (IS_TOUCH){ $('#howTo').innerHTML = '左手で歩いて、右手で見回す。<br>服をタップすると、ラックを1着ずつ掘れるよ。'; $('#dHint').textContent = '← スワイプでめくる →'; }
   sizeMap();
   const enter = $('#enter');
-  try { await Promise.race([ loadStation(p => { enter.textContent = `LOADING ${Math.round(p * 100)}%`; }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 25000)) ]); }
+  const prog = [0, 0], showP = () => { enter.textContent = `LOADING ${Math.round((prog[0] * .55 + prog[1] * .45) * 100)}%`; };
+  const upperP = loadUpper(p => { prog[1] = p; showP(); }).then(() => true, e => { console.warn('改札〜通路のデータを読み込めなかったので、ホームから始めます', e); return false; });
+  let stationOk = false;
+  try { await Promise.race([ loadStation(p => { prog[0] = p; showP(); }), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 25000)) ]); stationOk = true; }
   catch(e){ console.warn('Blenderの駅を読み込めなかったので、Web版の駅で表示します', e); }
+  const upperOk = await Promise.race([upperP, new Promise(r => setTimeout(() => r(false), 15000))]);
+  UPPER.on = stationOk && upperOk;
   enter.disabled = false; enter.textContent = 'ENTER';
   const loadedAt = performance.now();
   setInterval(() => { // 5秒ごとの現在地（動線ヒートマップ・売り場滞在・リアルタイム人数）
@@ -2183,7 +2316,8 @@ function toast(msg, acts){
     T.ev('deeplink', { slot:dlSlot, handle:state.items[dlSlot].handle, props:{ zone:dlZone || null } }); T.ev('enter', { value:0, props:{ deeplink:true } });
     setTimeout(() => enterDig(dlSlot, { open:!!dlItem }), 300);
   }
-  enter.onclick = () => { T.ev('enter', { value:Math.round((performance.now() - loadedAt)/100)/10 }); state.started = true; $('#intro').classList.add('hide'); cvs.style.cursor = 'grab'; setTimeout(() => toast('ようこそ、終電後のBONKNOW FREAKS駅へ'), 500); showCoach(); };
+  if (UPPER.on && !dlSlot){ startAtEntrance(); $('#howTo').innerHTML = '終電後のストランド駅。改札を抜けて、<br>螺旋階段の下のホームが店。'; }
+  enter.onclick = () => { state.enteredAt = performance.now(); T.ev('enter', { value:Math.round((performance.now() - loadedAt)/100)/10, props:{ start: UPPER.on && !dlSlot ? 'entrance' : 'platform' } }); state.started = true; $('#intro').classList.add('hide'); cvs.style.cursor = 'grab'; setTimeout(() => toast(inStation() ? 'ようこそ。改札の先、螺旋階段を下りたホームが店だよ' : 'ようこそ、終電後のBONKNOW FREAKS駅へ'), 500); showCoach(); };
   frame();
 })().catch(e => { console.error(e); $('#err').style.display = 'flex'; $('#err').textContent = '読み込みに失敗しました：' + e.message; });
 </script>
