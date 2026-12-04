@@ -1959,7 +1959,7 @@ cvs.addEventListener('pointermove', e => {
   if (state.dig || state.fly) return;
   if (p.moved > 6){
     const kk = e.pointerType === 'mouse' ? .0042 : .0058;
-    state.tyaw += dx * kk; state.tpitch = clamp(state.tpitch + dy * kk, -1.15, 1.0);
+    state.tyaw -= dx * kk; state.tpitch = clamp(state.tpitch + dy * kk, -1.15, 1.0);
     state.walk = null; marker.visible = false;
     $('#tip').style.display = 'none'; hideCoach();
   }
