@@ -83,6 +83,9 @@ body.touch #hint{display:none}
 #panel .size{min-width:48px;padding:9px 10px;border:1px solid rgba(255,255,255,.25);border-radius:2px;font-family:var(--mono);font-size:12px}
 #panel .size.on{border-color:var(--cyan);color:var(--cyan);background:rgba(0,229,255,.08)}
 #panel .size.out{opacity:.35;text-decoration:line-through;cursor:default}
+#panel .size{position:relative}
+#panel .size .last1{position:absolute;top:-8px;right:-6px;padding:1px 4px;background:var(--red);color:#fff;font-size:8px;letter-spacing:.06em;border-radius:2px;line-height:1.4}
+#pPrice.hasLast::after{content:'LAST 1';margin-left:8px;padding:2px 6px;background:var(--red);color:#fff;font-family:var(--mono);font-size:10px;letter-spacing:.08em;border-radius:2px;vertical-align:middle}
 #panel .img .dots{position:absolute;left:0;right:0;bottom:8px;text-align:center;font-family:var(--mono);font-size:10px;color:rgba(10,11,16,.6)}
 #panel .img img{cursor:pointer}
 #panel .desc{font-size:13px;line-height:1.8;color:rgba(255,255,255,.75)}
@@ -358,17 +361,17 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
 /* =====================================================================
    CONFIG — Shopify につなぐときはここを埋めるだけ
-   ・domain:           xxxx.myshopify.com
+   ・domain:           bonknowfreaks.com（xxxx.myshopify.com でも可）
    ・storefrontToken:  Headless チャネル（または Storefront API アプリ）の公開トークン
-   ・collectionHandle: 店内に並べるコレクション
+   ・collectionHandle: 店内に並べるコレクション（無い・空なら、ストアの全商品を新しい順に並べる）
    入れなくても動く：商品データは bonknowfreaks.com から取り込んだもの（#catalog）を使い、
    レジは Shopify のカートリンクで本番ストアの決済へ進む。つなぐと在庫・価格がリアルタイムになる。
    商品は種類ごとに自動で売り場へ並ぶ（在庫あり→新しい順）。
    ===================================================================== */
 const CONFIG = {
   shopify: {
-    domain: '',
-    storefrontToken: '',
+    domain: 'bonknowfreaks.com',
+    storefrontToken: 'c06e2dd1626ed5e4abf1d51d518b8867', // 公開トークン（ブラウザに置いてOKなもの）
     apiVersion: '2026-10',
     collectionHandle: 'station',
   },
@@ -427,11 +430,12 @@ function kindOf(title){
   if (/knit|sweat shirt|crew|long|ロンt|スウェット/.test(t)) return 'long';
   return 'tee';
 }
-function normalize(p){ // p = { h:handle, t:title, d:date, v:[[variantId,size,price,available]], i:[images], s:desc }
+function normalize(p){ // p = { h:handle, t:title, d:date, v:[[variantId,size,price,available,qty?]], i:[images], s:desc }
   const sizeOk = x => /^(XXS|XS|S|M|L|XL|XXL|XXXL|FREE|F|REGULAR|LARGE|\d+)$/i.test(String(x).trim());
-  const variants = p.v.map(([id, size, price, available]) => ({ id, size: sizeOk(size) ? String(size).trim() : 'ONE SIZE', price, available }));
+  const variants = p.v.map(([id, size, price, available, qty]) => ({ id, size: sizeOk(size) ? String(size).trim() : 'ONE SIZE', price, available,
+    last: available && qty === 1 })); // 在庫数が取れて、残り1点のサイズ
   const avail = variants.filter(v => v.available);
-  return { handle:p.h, title:p.t, date:p.d || '', variants, available:avail.length > 0,
+  return { handle:p.h, title:p.t, date:p.d || '', variants, available:avail.length > 0, last: avail.some(v => v.last),
     price:Math.min(...(avail.length ? avail : variants).map(v => v.price)),
     images:p.i || [], desc:p.s || '', url:`${SITE}/products/${encodeURIComponent(p.h)}`,
     kind:kindOf(p.t), color:colorOf(p.t) };
@@ -1465,16 +1469,24 @@ async function sf(query, variables={}){
   if (j.errors) throw new Error(j.errors.map(e=>e.message).join(' / '));
   return j.data;
 }
-const Q_PRODUCTS = `query($h:String!){ collection(handle:$h){ products(first:100){ nodes{
-  handle title createdAt description images(first:2){ nodes{ url } }
-  variants(first:20){ nodes{ id availableForSale price{ amount } selectedOptions{ name value } } } } } } }`;
-async function loadShopify(){
-  const d = await sf(Q_PRODUCTS, { h: SHOP.collectionHandle });
+const P_FIELDS = qty => `nodes{ handle title createdAt description images(first:2){ nodes{ url } }
+  variants(first:20){ nodes{ id availableForSale ${qty ? 'quantityAvailable' : ''} price{ amount } selectedOptions{ name value } } } }`;
+const Q_COLLECTION = qty => `query($h:String!){ collection(handle:$h){ products(first:100){ ${P_FIELDS(qty)} } } }`;
+const Q_ALL = qty => `{ products(first:100, sortKey:CREATED_AT, reverse:true){ ${P_FIELDS(qty)} } }`;
+async function fetchNodes(qty){
+  const d = await sf(Q_COLLECTION(qty), { h: SHOP.collectionHandle });
   const nodes = d.collection ? d.collection.products.nodes : [];
+  if (nodes.length) return nodes;
+  return (await sf(Q_ALL(qty))).products.nodes; // コレクションが無い・空なら全商品
+}
+async function loadShopify(){
+  let nodes;
+  try { nodes = await fetchNodes(true); }            // 在庫数つき（「LAST 1」用）
+  catch(e){ console.warn('在庫数は取れなかったので、在庫あり/なしだけで表示', e); nodes = await fetchNodes(false); }
   return nodes.map(p => normalize({ h:p.handle, t:p.title, d:p.createdAt.slice(0,10), s:p.description.slice(0,90),
     i:p.images.nodes.map(x => x.url.split('?')[0]),
     v:p.variants.nodes.map(v => { const o = v.selectedOptions.find(o => /size|サイズ/i.test(o.name)) || v.selectedOptions[v.selectedOptions.length-1] || { value:'FREE' };
-      return [String(v.id).split('/').pop(), o.value, +v.price.amount, v.availableForSale]; }) }));
+      return [String(v.id).split('/').pop(), o.value, +v.price.amount, v.availableForSale, typeof v.quantityAvailable === 'number' ? v.quantityAvailable : null]; }) }));
 }
 
 /* ===== カート（Shopifyのカートリンクでレジへ。APIなしで動く） ===== */
@@ -1563,12 +1575,14 @@ function openPanel(slot){
   $('#pSlot').textContent = `${it.zone}　/　${slot}`;
   $('#pTitle').textContent = it.title;
   $('#pPrice').textContent = yen(it.price) + '（税込）';
+  $('#pPrice').classList.toggle('hasLast', !!it.last);
   const first = it.variants.find(v => v.available);
   pickedVid = first ? String(first.id) : null;
   const box = $('#pSizes'); box.innerHTML = '';
   for (const v of it.variants){
     const b = document.createElement('button'); b.className = 'size' + (v.available ? '' : ' out') + (String(v.id) === pickedVid ? ' on' : '');
-    b.textContent = v.size; b.disabled = !v.available; b.title = v.available ? '' : '売り切れ';
+    b.textContent = v.size; b.disabled = !v.available; b.title = v.available ? (v.last ? '残り1点' : '') : '売り切れ';
+    if (v.last){ const t = document.createElement('small'); t.className = 'last1'; t.textContent = 'LAST 1'; b.appendChild(t); }
     b.onclick = () => { pickedVid = String(v.id); box.querySelectorAll('.size').forEach(x => x.classList.remove('on')); b.classList.add('on'); T.ev('size_select', { handle:it.handle, props:{ size:v.size } }); };
     box.appendChild(b);
   }
@@ -1668,7 +1682,7 @@ function renderList(){
     c.innerHTML = `<img alt="" loading="lazy"><div class="z"></div><div class="n"></div><div class="p"></div><div class="sz"></div>`;
     setImg(c.querySelector('img'), it, 400); c.querySelector('.z').textContent = it.zone; c.querySelector('.n').textContent = it.title;
     c.querySelector('.p').textContent = it.available ? yen(it.price) : 'SOLD OUT';
-    c.querySelector('.sz').textContent = it.available ? '在庫 ' + it.variants.filter(v => v.available).map(v => v.size).join(' / ') : '';
+    c.querySelector('.sz').textContent = it.available ? '在庫 ' + it.variants.filter(v => v.available).map(v => v.size + (v.last ? '(LAST 1)' : '')).join(' / ') : '';
     c.onclick = () => { T.ev('search_pick', { slot:it.slot, handle:it.handle, props:{ q:SS.q.slice(0, 60) } }); closeSheets(true); enterDig(it.slot, { open:true }); };
     grid.appendChild(c);
   }
@@ -1752,7 +1766,7 @@ function renderDig(){
   $('#dZone').textContent = `${z.label}　${d.idx+1} / ${d.list.length}`;
   $('#dTitle').textContent = it.title;
   const av = it.variants.filter(v => v.available);
-  $('#dPrice').textContent = it.available ? `${yen(it.price)}　在庫 ${av.map(v => v.size).join(' / ')}` : 'SOLD OUT';
+  $('#dPrice').textContent = it.available ? `${yen(it.price)}　在庫 ${av.map(v => v.size + (v.last ? '(LAST 1)' : '')).join(' / ')}` : 'SOLD OUT';
   $('#dAdd').disabled = !it.available;
   $('#dAdd').textContent = !it.available ? 'SOLD' : av.length > 1 ? 'サイズを選ぶ' : 'カートへ';
   $('#dPrev').disabled = d.idx === 0; $('#dNext').disabled = d.idx === d.list.length - 1;

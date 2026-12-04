@@ -16,8 +16,10 @@
 カートは Shopify のカートリンク（`https://bonknowfreaks.com/cart/{variantId}:{qty},...`）で本番ストアの決済へ進む。APIは不要。
 
 ## Shopify API 連携（任意）
-`index.html` の `CONFIG.shopify` に `domain`（xxx.myshopify.com）と Storefront API の公開トークンを入れると、
-商品・在庫・価格をストアからリアルタイムに読み込む（失敗時は内蔵データで表示）。
+`index.html` の `CONFIG.shopify`（domain: bonknowfreaks.com ＋ Headless の公開トークン）で接続済み。
+- 開くたびに商品・在庫・価格をストアから読み込む（失敗時は内蔵データ `#catalog` で表示）
+- コレクション `station` があればその商品だけ、無い・空なら全商品を新しい順に並べる
+- 在庫数が取れるときは、残り1点のサイズに「LAST 1」タグを出す（取れなければ在庫あり/なしのみ）
 
 ## 公開
 Vercel に静的サイトとしてデプロイ（main に push すると自動更新）。
